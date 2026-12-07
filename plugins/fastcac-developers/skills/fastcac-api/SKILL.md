@@ -124,6 +124,9 @@ officers, monitor) comes from a prepaid wallet. Test and live keys each have the
 - Fund it by bank transfer to the funding account. Each deposit is credited less the payment
   provider's fee (1% of the amount, at most ₦300; FastCAC adds nothing), so send the amount needed
   plus the fee. It fires `balance.funded`. A large deposit can be `held` until the transfer clears.
+- Or **Add funds → Pay now** on the dashboard's **Billing** page (owners and admins, once verified):
+  card or bank transfer at checkout, fee paid on top, the full amount credited. `balance.funded` and
+  the transaction carry `method`: `checkout` or `bank_transfer`.
 - Recommended: fund one registration at a time, when your customer pays you, then submit.
 - A charge the wallet can't cover answers `402 insufficient_balance` and charges nothing; the
   object stays as it was. Fund and retry.
