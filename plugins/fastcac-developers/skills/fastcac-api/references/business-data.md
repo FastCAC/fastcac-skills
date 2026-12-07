@@ -12,10 +12,10 @@ response carries `amount_charged` and `transaction_id`.
 
 | Need | Call | Charged? |
 |---|---|---|
-| Find businesses by name or number | `GET /v1/businesses/search?query=` | Free |
+| Find businesses by name or number | `GET /v1/businesses/search?query=` | Yes, whenever CAC answers (empty results too) |
 | One business's full record with officers and shareholders | `POST /v1/businesses/lookups` | Yes |
-| Check what an applicant told you (number, name, active?) | `POST /v1/businesses/verifications` | Free |
-| …and whether named people are its officers | same, with `officers` | Yes |
+| Check what an applicant told you (number, name, active?) | `POST /v1/businesses/verifications` | Yes, whenever CAC answers (`not_found` too) |
+| …and whether named people are its officers | same, with `officers` | Yes, a higher price (one charge in total) |
 | Get told when a business's status or name changes | `POST /v1/businesses/monitors` | Yes, per 30 days |
 | A person's NIMC record from their NIN | `POST /v1/identities/nin_lookups` | Yes |
 
@@ -29,15 +29,20 @@ Registers (`type`): `BN` business name, `RC` company, `IT` incorporated trustees
 partnership, `LLP` limited liability partnership. The same digits can exist in more than one
 register: send the prefix or `type`, or you get `400 type_required` with the options in `details.types`.
 
-## Search CAC's register (free)
+## Search CAC's register (charged)
 
 ```bash
 curl "https://api.fastcac.com/v1/businesses/search?query=Ada%20Foods" -H "Authorization: Bearer $FASTCAC_KEY"
 ```
 
 - Up to 50 `cac_record`s, best match first: `number`, `type`, `type_label`, `name`, `status`
-  (`ACTIVE`, `INACTIVE`, `STRUCK OFF`…), `active`, `registered_on`.
-- Free with test keys too, which search the **real** register.
+  (`ACTIVE`, `INACTIVE`, `STRUCK OFF`…), `active`, `registered_on`; plus `amount_charged` and
+  `transaction_id` on the list.
+- Charged (`business_search_charge`) whenever CAC answers, even with no matches. Not charged on
+  `503 cac_search_unavailable`, `400` or `429`. A wallet that can't cover it gets
+  `402 insufficient_balance` before anything is searched.
+- `Idempotency-Key` only covers `POST`s, so a retried search is charged again; keep results you need.
+- Test keys search the **real** register too, charged to the test wallet.
 - 30 a minute per organization live, 10 test (live lookups, verifications and new monitors count too).
 - `query` under 2 characters: `400 parameter_invalid`. `503 cac_search_unavailable`: retry in a minute.
 
@@ -105,8 +110,8 @@ without officers.
 
 | Outcome | Without officers | With officers |
 |---|---|---|
-| A result | Free (`amount_charged: "0.00"`) | Charged (`business_verification_charge`); free with `cache=true` for a business already looked up |
-| `not_found` | Free | Not charged |
+| A result | Charged (`business_verification_charge`) | Charged at the officers price (`business_verification_charge`), one charge in total; free with `cache=true` for a business already looked up |
+| `not_found` | Charged | Charged at the price without officers (officers aren't checked) |
 | `503 lookup_unavailable` | n/a | Charged then refunded (`business_verification_refund`) |
 | `503 cac_search_unavailable`, `402`, `400` | Not charged | Not charged |
 
@@ -159,17 +164,18 @@ minute. Use it in a registration via the proprietor's `nin_lookup` (see [Registe
 
 ## Test mode
 
-Test keys never reach CAC or NIMC (search is the exception: it uses the real register, free).
+Test keys never reach CAC or NIMC (search is the exception: it uses the real register, charged to
+the test wallet).
 
 - Lookups, verifications and monitors use one test business: ADA FOODS VENTURES when `type` is `BN`,
   ADA FOODS LIMITED otherwise, active, with ADA CHIOMA OBI as proprietor/director (in the LIMITED she's
   director, shareholder and psc; EMEKA JOHN OBI holds the other 25%). So
   `{"number": "RC 7654321", "name": "Ada Foods Ltd", "officers": ["Ada Obi"]}` is a `match`.
 - `simulate` (query parameter):
-  - search: `cac_search_unavailable`
+  - search: `cac_search_unavailable`, `insufficient_balance`
   - lookups: `cac_record_missing`, `lookup_unavailable`, `insufficient_balance`
-  - verifications: `not_found`, `inactive`, `cac_search_unavailable`; with officers also
-    `lookup_unavailable`, `insufficient_balance`
+  - verifications: `not_found`, `inactive`, `cac_search_unavailable`, `insufficient_balance`; with
+    officers also `lookup_unavailable`
   - monitors: `cac_record_missing`, `insufficient_balance`
   - NIN lookups: `nin_not_found`, `insufficient_balance` (otherwise always the test person ADA CHIOMA OBI)
 - Test monitors are never read from CAC or renewed. Trigger a change and its events with
