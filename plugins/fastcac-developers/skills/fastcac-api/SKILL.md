@@ -133,7 +133,8 @@ officers, monitor) comes from a prepaid wallet. Test and live keys each have the
 - Set a low-balance threshold on the dashboard's **Billing** page to get `balance.low`.
 - `GET /v1/balance/transactions` lists every change (`wallet_transaction`, signed `amount`,
   `balance_after`, `type` such as `deposit`, `registration_charge`, `name_check_charge`,
-  `nin_lookup_refund`, `cac_lookup_charge`, `business_monitor_charge`, `adjustment`, `test_credit`).
+  `nin_lookup_refund`, `business_search_charge`, `cac_lookup_charge`, `business_verification_charge`,
+  `business_monitor_charge`, `adjustment`, `test_credit`).
   On deposits, `gross_amount` is what was sent, `fee` the deposit fee, and `amount` what was credited;
   both are `null` on other types. `balance.funded` carries the same three.
 - Test wallet: starts with ₦1,000,000 of test money; add more with
