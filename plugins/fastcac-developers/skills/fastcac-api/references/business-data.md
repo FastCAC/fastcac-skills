@@ -18,6 +18,7 @@ response carries `amount_charged` and `transaction_id`.
 | …and whether named people are its officers | same, with `officers` | Yes, a higher price (one charge in total) |
 | Get told when a business's status or name changes | `POST /v1/businesses/monitors` | Yes, per 30 days |
 | A person's NIMC record from their NIN | `POST /v1/identities/nin_lookups` | Yes |
+| Which years of Annual Returns a business still has to file | `GET /v1/businesses/annual-returns?number=` | Yes, whenever CAC answers |
 
 Reading a lookup, verification or NIN lookup again by id (`GET …/{id}`) is free. Only your
 organization, in the same mode, can read them.
@@ -141,6 +142,19 @@ Webhooks (subscribe an endpoint to them), each carrying the monitor with your `e
 `business.status_changed` (`status`, `previous_status`; usually `ACTIVE` → `INACTIVE` for unfiled
 annual returns), `business.name_changed` (`name`, `previous_name`), `monitor.paused`, `monitor.resumed`.
 If CAC is down or briefly loses a record, nothing changes and no event is sent.
+
+## Annual returns due (charged)
+
+`GET /v1/businesses/annual-returns?number=RC%207654321` (also `BN…`, `IT…`, or bare digits; `type` only for
+`400 type_required`; `LP`/`LLP` are `400 type_unsupported`) is read live from CAC's portal, usually in a
+few seconds. It returns `name`, `status`/`active`, `registered_on`, `years_due` (oldest first),
+`years_due_count`, `can_file`, `years_filed` with `last_year_filed`, `years_pending` (awaiting CAC's
+approval), and for companies and trustees `years_started` and `years_queried`. `checked_at` says when CAC
+was asked; an answer is kept for an hour (`source: cache`) unless you send `fresh=true`. Charged whenever
+CAC answers, kept answers included (`annual_returns_charge`); not charged: `404 cac_record_missing`,
+`503 annual_returns_unavailable`, `402`, `400`. Live: 30 checks a minute (bare digits also use the search limit). Test keys return ADA FOODS
+VENTURES (BN), ADA FOODS LIMITED (RC, and bare digits) or ADA FOODS FOUNDATION (IT); `simulate=` takes
+`cac_record_missing`, `annual_returns_unavailable`, `insufficient_balance`.
 
 ## NIN lookup (charged)
 
