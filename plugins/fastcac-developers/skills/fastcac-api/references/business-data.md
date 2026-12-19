@@ -151,8 +151,8 @@ few seconds. It returns `name`, `status`/`active`, `registered_on`, `years_due` 
 `years_due_count`, `can_file`, `years_filed` with `last_year_filed`, `years_pending` (awaiting CAC's
 approval), and for companies and trustees `years_started` and `years_queried`. `checked_at` says when CAC
 was asked; an answer is kept for an hour (`source: cache`) unless you send `fresh=true`. Charged whenever
-CAC answers (`annual_returns_charge`); not charged: `404 cac_record_missing`,
-`503 annual_returns_unavailable`, `402`, `400`. Live: 30 new checks a minute. Test keys return ADA FOODS
+CAC answers, kept answers included (`annual_returns_charge`); not charged: `404 cac_record_missing`,
+`503 annual_returns_unavailable`, `402`, `400`. Live: 30 checks a minute (bare digits also use the search limit). Test keys return ADA FOODS
 VENTURES (BN), ADA FOODS LIMITED (RC, and bare digits) or ADA FOODS FOUNDATION (IT); `simulate=` takes
 `cac_record_missing`, `annual_returns_unavailable`, `insufficient_balance`.
 
