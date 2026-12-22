@@ -189,6 +189,13 @@ lowest fee. Prices are subject to change: filing reads CAC's amount again and ch
   `private`, `guarantee`, `big`), `agm_date` (`YYYY-MM-DD`), `class_of_shares`, `indebtedness`,
   `max_amount`, `financial_statement` and up to 5 `other_documents` (`{file_name, content_base64}`, PDF,
   at most 5 MB each). `max_amount` on the filing caps the whole filing.
+- Many years in one request are filed oldest first, one at a time (first-year price, then each extra year
+  cheaper). Or send one year per request: each is priced as a first year, and a filing for another year of
+  the same business is accepted and queues behind the earlier one.
+- `on_failure` (optional): `stop` (default) means the years after a failed year don't start and aren't
+  charged; they show `status: waiting` with `waiting_on: <failed year>`, and a retry files the failed year
+  then carries on with them in order. `continue` means the other years go ahead and the failed year is
+  retried on its own.
 - Answers `202` with an `annual_return_filing` (`arf_…`) in `processing`, each year `queued`. Years are
   filed in the background, a few minutes each.
 - Money: the wallet must cover the expected prices at POST (`402 insufficient_balance` with
@@ -198,7 +205,7 @@ lowest fee. Prices are subject to change: filing reads CAC's amount again and ch
   `annual_returns_filing_refund`). After CAC is paid there's no refund, even on a query or rejection.
   The filing's `amount_charged` is charges less refunds, retries included.
 - POST errors (none charged): `400 parameter_invalid` (`param` such as `figures.2024.agm_date`),
-  `404 cac_record_missing`, `409 filing_in_progress` (a year is in a filing still being filed;
+  `404 cac_record_missing`, `409 filing_in_progress` (a year is already in a filing still being filed; other years of the business queue instead;
   `details.filing_id` when it's yours), `422 year_not_due` (`details.years_due`), `422 type_unsupported`
   (business names and trustees, coming), `503 filing_unavailable` (live filing not open yet; test keys
   work), `503 annual_returns_unavailable`.
@@ -211,7 +218,8 @@ CAC), `partly_failed`, `failed`, `cancelled`. Each of `years[]` has `status`:
 
 | Year `status` | Meaning |
 |---|---|
-| `queued`, `filing` | Waiting, or on CAC's portal now. |
+| `queued`, `filing` | Waiting its turn, or on CAC's portal now. |
+| `waiting` | `on_failure: stop` and an earlier year failed (`waiting_on`). Not charged. Retry that year or cancel. |
 | `paid_not_submitted` | CAC was paid; FastCAC is finishing it with CAC. No action. |
 | `submitted` | With a CAC officer. Checked every 30 minutes. |
 | `queried` | CAC asked for something (`query_reason`). FastCAC's team answers it for now. |
@@ -220,7 +228,7 @@ CAC), `partly_failed`, `failed`, `cancelled`. Each of `years[]` has `status`:
 | `failed` | Not filed; not charged or refunded. Read `failure_code` and `retryable`. |
 | `cancelled` | Stopped at your request before CAC was paid. |
 
-Also per year: `attempts`, `amount_charged`, `transaction_id`, `refunded`, `refund_transaction_id`,
+Also per year: `attempts`, `waiting_on`, `amount_charged`, `transaction_id`, `refunded`, `refund_transaction_id`,
 `price_now`, `rrr`, `cac_reference`, `documents[{kind, file_name, uploaded}]`, the `…_at` times,
 `failure_message`.
 
@@ -228,28 +236,29 @@ Also per year: `attempts`, `amount_charged`, `transaction_id`, `refunded`, `refu
 
 | `failure_code` | Money | Way out |
 |---|---|---|
-| `insufficient_balance` (later years fail too) | not charged | fund, then retry |
+| `insufficient_balance` | not charged | fund, then retry |
 | `price_above_max` (`price_now` has the price) | not charged | retry with a higher `max_amount` |
 | `draft_in_progress` (someone else's return is open on CAC's portal) | not charged | retry later |
-| `cac_busy` (later years fail too) | not charged | retry |
+| `cac_busy` | not charged | retry |
 | `cac_unavailable` (CAC's portal down about 30 minutes) | refunded | retry |
 | `payment_unavailable`, `payment_failed` (before money left) | refunded | retry |
 | `year_not_due` (filed elsewhere meanwhile) | not charged | nothing; not retryable |
 
 - `POST /v1/annual-returns/filings/{id}/retries` `{years?, max_amount?, figures?}` files the
   `retryable: true` years again on the same filing (default: all of them). Each is a new attempt, charged
-  afresh at the live price. `max_amount: null` removes the cap; `figures` replaces a year's figures (and,
+  afresh at the live price; with `stop`, the `waiting` years follow in order. `max_amount: null` removes the cap; `figures` replaces a year's figures (and,
   when sent, its documents). `202`; `409 filing_in_progress` while it's still processing;
   `422 nothing_to_retry` / `year_not_retryable` (`details.retryable_years`).
 - `POST /v1/annual-returns/filings/{id}/cancellations` (no body) cancels every year CAC isn't being paid
-  for yet and refunds any charge for them; years being paid carry on. `409 nothing_to_cancel`.
+  for yet (`queued` and `waiting` included) and refunds any charge for them; years being paid carry on. `409 nothing_to_cancel`.
 - `GET /v1/annual-returns/filings/{id}/years/{year}/acknowledgement` returns CAC's acknowledgement letter
   (PDF) once the year is `approved`; before that, or when CAC's portal hasn't given it yet,
   `404 document_not_available`.
 
 Webhooks, one per year (`data`: `id` (`arf_…`), `external_id`, `year`, `status`, `previous_status`, and
 `failure_code` on failed): `annual_return.filed`, `annual_return.failed`, `annual_return.queried`,
-`annual_return.approved`, `annual_return.rejected`, `annual_return.cancelled`. Missed one? GET the filing.
+`annual_return.approved`, `annual_return.rejected`, `annual_return.cancelled`. A `waiting` year gets none until
+it's filed, fails or is cancelled. Missed one? GET the filing.
 
 ## NIN lookup (charged)
 
