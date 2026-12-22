@@ -18,7 +18,10 @@ response carries `amount_charged` and `transaction_id`.
 | …and whether named people are its officers | same, with `officers` | Yes, a higher price (one charge in total) |
 | Get told when a business's status or name changes | `POST /v1/businesses/monitors` | Yes, per 30 days |
 | A person's NIMC record from their NIN | `POST /v1/identities/nin_lookups` | Yes |
-| Which years of Annual Returns a business still has to file | `GET /v1/businesses/annual-returns?number=` | Yes, whenever CAC answers |
+| Which years of Annual Returns a business still has to file, with prices | `GET /v1/annual-returns?number=` | Yes, whenever CAC answers |
+| Annual returns prices once read (after a check) | `GET /v1/annual-returns/prices?number=` | No |
+| File a company's Annual Returns for years due | `POST /v1/annual-returns/filings` | Yes, per year, right before it's filed |
+| Follow, retry or cancel a filing; the acknowledgement letter | `GET /v1/annual-returns/filings/{id}`, `POST …/retries`, `POST …/cancellations`, `GET …/years/{year}/acknowledgement` | Retries charge afresh; the rest are free |
 
 Reading a lookup, verification or NIN lookup again by id (`GET …/{id}`) is free. Only your
 organization, in the same mode, can read them.
@@ -143,18 +146,110 @@ Webhooks (subscribe an endpoint to them), each carrying the monitor with your `e
 annual returns), `business.name_changed` (`name`, `previous_name`), `monitor.paused`, `monitor.resumed`.
 If CAC is down or briefly loses a record, nothing changes and no event is sent.
 
-## Annual returns due (charged)
+## Annual returns
 
-`GET /v1/businesses/annual-returns?number=RC%207654321` (also `BN…`, `IT…`, or bare digits; `type` only for
-`400 type_required`; `LP`/`LLP` are `400 type_unsupported`) is read live from CAC's portal, usually in a
-few seconds. It returns `name`, `status`/`active`, `registered_on`, `years_due` (oldest first),
-`years_due_count`, `can_file`, `years_filed` with `last_year_filed`, `years_pending` (awaiting CAC's
-approval), and for companies and trustees `years_started` and `years_queried`. `checked_at` says when CAC
-was asked; an answer is kept for an hour (`source: cache`) unless you send `fresh=true`. Charged whenever
-CAC answers, kept answers included (`annual_returns_charge`); not charged: `404 cac_record_missing`,
-`503 annual_returns_unavailable`, `402`, `400`. Live: 30 checks a minute (bare digits also use the search limit). Test keys return ADA FOODS
-VENTURES (BN), ADA FOODS LIMITED (RC, and bare digits) or ADA FOODS FOUNDATION (IT); `simulate=` takes
-`cac_record_missing`, `annual_returns_unavailable`, `insufficient_balance`.
+Every annual returns call is under `/v1/annual-returns`. The number can be a business name's, company's or
+trustees' (`BN…`, `RC…`, `IT…` or bare digits); we work out the register.
+
+### Years due (charged)
+
+`GET /v1/annual-returns?number=RC%207654321` (`type` only for `400 type_required`; `LP`/`LLP` are
+`400 type_unsupported`) is read live from CAC's portal, usually in a few seconds. It returns `name`,
+`status`/`active`, `registered_on`, `years_due` (oldest first), `years_due_count`, `can_file`, `years_filed`
+with `last_year_filed`, `years_pending` (awaiting CAC's approval), and for companies and trustees
+`years_started` and `years_queried`. `checked_at` says when CAC was asked; an answer is kept for an hour
+(`source: cache`) unless you send `fresh=true`. Charged whenever CAC answers, kept answers included
+(`annual_returns_charge`); not charged: `404 cac_record_missing`, `503 annual_returns_unavailable`, `402`,
+`400`. Live: 30 checks a minute (bare digits also use the search limit).
+
+`prices` (null when nothing is due): `{status, currency: "NGN", exact, years: [{year, amount, exact}], total,
+quoted_at, retry_after_seconds}`, whole naira. Each year is CAC's live amount (fee and any late penalty)
+plus our charge, as one figure; the first year in a filing costs more than each extra year. CAC is asked a
+few seconds a year, so the first check often has `status: "checking"`: poll
+`GET /v1/annual-returns/prices?number=` (free for an hour after a charged check of that business with the
+same key mode, else `404 annual_returns_not_checked`) until `done`. `exact: false` is an estimate from CAC's
+lowest fee. Prices are subject to change: filing reads CAC's amount again and charges exactly that.
+
+### File them (companies only for now)
+
+`POST /v1/annual-returns/filings` with an `Idempotency-Key`:
+
+```json
+{"number": "RC 7654321", "years": [2024, 2025],
+ "authorised": {"name": "Ada Obi", "designation": "Director"},
+ "figures": {
+   "2024": {"turnover": "2500000", "net_assets": "800000", "company_type": "small", "agm_date": "2025-06-30",
+            "financial_statement": {"file_name": "statement-2024.pdf", "content_base64": "<base64 PDF>"}},
+   "2025": {"turnover": "2500000", "net_assets": "800000"}},
+ "external_id": "ar-order-77"}
+```
+
+- `years`: 1-20, each in `years_due`, filed oldest first. `figures` needs one entry per year:
+  `turnover` and `net_assets` (whole naira as strings) are required; optional `company_type` (`small`,
+  `private`, `guarantee`, `big`), `agm_date` (`YYYY-MM-DD`), `class_of_shares`, `indebtedness`,
+  `max_amount`, `financial_statement` and up to 5 `other_documents` (`{file_name, content_base64}`, PDF,
+  at most 5 MB each). `max_amount` on the filing caps the whole filing.
+- Answers `202` with an `annual_return_filing` (`arf_…`) in `processing`, each year `queued`. Years are
+  filed in the background, a few minutes each.
+- Money: the wallet must cover the expected prices at POST (`402 insufficient_balance` with
+  `details.amount_needed`; nothing charged). Right before each year is filed, CAC's amount is read again and
+  exactly that plus our charge is taken (`amount_charged` per year, `annual_returns_filing_charge`). A year
+  that fails before CAC is paid isn't charged, or is refunded in full (`refunded: true`,
+  `annual_returns_filing_refund`). After CAC is paid there's no refund, even on a query or rejection.
+  The filing's `amount_charged` is charges less refunds, retries included.
+- POST errors (none charged): `400 parameter_invalid` (`param` such as `figures.2024.agm_date`),
+  `404 cac_record_missing`, `409 filing_in_progress` (a year is in a filing still being filed;
+  `details.filing_id` when it's yours), `422 year_not_due` (`details.years_due`), `422 type_unsupported`
+  (business names and trustees, coming), `503 filing_unavailable` (live filing not open yet; test keys
+  work), `503 annual_returns_unavailable`.
+
+### Follow it
+
+`GET /v1/annual-returns/filings/{id}` (and `GET /v1/annual-returns/filings` with `status`, `number`,
+`external_id`, `limit`, `starting_after`). Filing `status`: `processing`, `submitted` (every year reached
+CAC), `partly_failed`, `failed`, `cancelled`. Each of `years[]` has `status`:
+
+| Year `status` | Meaning |
+|---|---|
+| `queued`, `filing` | Waiting, or on CAC's portal now. |
+| `paid_not_submitted` | CAC was paid; FastCAC is finishing it with CAC. No action. |
+| `submitted` | With a CAC officer. Checked every 30 minutes. |
+| `queried` | CAC asked for something (`query_reason`). FastCAC's team answers it for now. |
+| `approved` | Done. `acknowledgement_available: true`. |
+| `rejected` | CAC refused it (`query_reason`). No refund. File the year again with a new filing. |
+| `failed` | Not filed; not charged or refunded. Read `failure_code` and `retryable`. |
+| `cancelled` | Stopped at your request before CAC was paid. |
+
+Also per year: `attempts`, `amount_charged`, `transaction_id`, `refunded`, `refund_transaction_id`,
+`price_now`, `rrr`, `cac_reference`, `documents[{kind, file_name, uploaded}]`, the `…_at` times,
+`failure_message`.
+
+### When a year fails
+
+| `failure_code` | Money | Way out |
+|---|---|---|
+| `insufficient_balance` (later years fail too) | not charged | fund, then retry |
+| `price_above_max` (`price_now` has the price) | not charged | retry with a higher `max_amount` |
+| `draft_in_progress` (someone else's return is open on CAC's portal) | not charged | retry later |
+| `cac_busy` (later years fail too) | not charged | retry |
+| `cac_unavailable` (CAC's portal down about 30 minutes) | refunded | retry |
+| `payment_unavailable`, `payment_failed` (before money left) | refunded | retry |
+| `year_not_due` (filed elsewhere meanwhile) | not charged | nothing; not retryable |
+
+- `POST /v1/annual-returns/filings/{id}/retries` `{years?, max_amount?, figures?}` files the
+  `retryable: true` years again on the same filing (default: all of them). Each is a new attempt, charged
+  afresh at the live price. `max_amount: null` removes the cap; `figures` replaces a year's figures (and,
+  when sent, its documents). `202`; `409 filing_in_progress` while it's still processing;
+  `422 nothing_to_retry` / `year_not_retryable` (`details.retryable_years`).
+- `POST /v1/annual-returns/filings/{id}/cancellations` (no body) cancels every year CAC isn't being paid
+  for yet and refunds any charge for them; years being paid carry on. `409 nothing_to_cancel`.
+- `GET /v1/annual-returns/filings/{id}/years/{year}/acknowledgement` returns CAC's acknowledgement letter
+  (PDF) once the year is `approved`; before that, or when CAC's portal hasn't given it yet,
+  `404 document_not_available`.
+
+Webhooks, one per year (`data`: `id` (`arf_…`), `external_id`, `year`, `status`, `previous_status`, and
+`failure_code` on failed): `annual_return.filed`, `annual_return.failed`, `annual_return.queried`,
+`annual_return.approved`, `annual_return.rejected`, `annual_return.cancelled`. Missed one? GET the filing.
 
 ## NIN lookup (charged)
 
@@ -191,6 +286,14 @@ the test wallet).
   - verifications: `not_found`, `inactive`, `cac_search_unavailable`, `insufficient_balance`; with
     officers also `lookup_unavailable`
   - monitors: `cac_record_missing`, `insufficient_balance`
+  - annual returns checks: `cac_record_missing`, `annual_returns_unavailable`, `insufficient_balance`
+    (every number is ADA FOODS VENTURES (BN), ADA FOODS LIMITED (RC, and bare digits) or ADA FOODS
+    FOUNDATION (IT); made-up prices, always `done`)
+  - annual returns filings and retries: `approved`, `queried`, `rejected`, `paid_not_submitted` (then
+    `submitted` a minute later) or `failed:<code>` (any failure code; plain `failed` is `cac_unavailable`).
+    Without it each year goes to `submitted`. Test filings use ADA FOODS LIMITED (2024-2026 due), charge
+    the test wallet a made-up price, follow the live money rules and send the same webhooks; the
+    acknowledgement letter is a made-up PDF.
   - NIN lookups: `nin_not_found`, `insufficient_balance` (otherwise always the test person ADA CHIOMA OBI)
 - Test monitors are never read from CAC or renewed. Trigger a change and its events with
   `POST /v1/test_helpers/businesses/monitors/{id}/changes {"status": "INACTIVE"}` (and/or `name`;
@@ -198,4 +301,5 @@ the test wallet).
 - Charged calls spend the test wallet.
 
 Docs: https://docs.fastcac.com/guides/business-lookups · /guides/business-verifications ·
-/guides/business-monitors · /guides/nin-lookups · /test-mode
+/guides/business-monitors · /guides/annual-returns · /guides/annual-returns-filing · /guides/nin-lookups ·
+/test-mode
