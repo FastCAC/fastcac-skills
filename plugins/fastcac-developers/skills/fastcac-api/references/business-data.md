@@ -206,21 +206,26 @@ lowest fee. Prices are subject to change: filing reads CAC's amount again and ch
   `annual_returns_filing_refund`). After CAC is paid there's no refund, even on a query or rejection.
   The filing's `amount_charged` is charges less refunds, retries included.
 - POST errors (none charged): `400 parameter_invalid` (`param` such as `figures.2024.agm_date`),
-  `404 cac_record_missing`, `409 filing_in_progress` (a year is already in a filing still being filed or waiting in one; other years of the business queue instead;
-  `details.filing_id` when it's yours), `422 year_not_due` (`details.years_due`), `422 type_unsupported`
-  (business names and trustees, coming), `503 filing_unavailable` (live filing not open yet; test keys
-  work), `503 annual_returns_unavailable`.
+  `400 file_type_unsupported` / `file_too_large` / `file_empty` (a document that isn't a PDF, is over 5 MB,
+  or is empty; `param` names it), `400 type_unsupported` (`LP`/`LLP`), `400 type_required`,
+  `404 cac_record_missing`, `409 filing_in_progress` (a year is already in a filing still being filed or
+  waiting in one; other years of the business queue instead; `details.filing_id` when it's yours),
+  `422 year_not_due` (`details.years_due`), `422 type_unsupported` (business names and trustees, coming),
+  `503 filing_unavailable` (live filing not open yet; test keys work), `503 annual_returns_unavailable`.
+  Live key with bare digits: the register is found with CAC's search first, so also `429 rate_limited` and
+  `503 cac_search_unavailable`; send the prefix to skip it. Unknown filing id: `404 resource_missing`.
 
 ### Follow it
 
 `GET /v1/annual-returns/filings/{id}` (and `GET /v1/annual-returns/filings` with `status`, `number`,
-`external_id`, `limit`, `starting_after`). Filing `status`: `processing`, `submitted` (every year reached
-CAC), `partly_failed`, `failed`, `cancelled`. Each of `years[]` has `status`:
+`external_id`, `limit`, `starting_after`). Filing `status`: `processing` (a year is queued or being filed),
+`submitted` (every year reached CAC), `partly_failed` (some reached CAC, and the rest failed, were cancelled,
+or are waiting), `failed` (none reached CAC), `cancelled` (every year cancelled, none reached CAC). Each of `years[]` has `status`:
 
 | Year `status` | Meaning |
 |---|---|
 | `queued`, `filing` | Waiting its turn, or on CAC's portal now. |
-| `waiting` | `on_failure: stop` and an earlier year failed (`waiting_on`). Not charged. Retry that year or cancel. |
+| `waiting` | `on_failure: stop` and an earlier year failed (`waiting_on`). Not charged. A retry files it (after the failed year, if that can be retried), or cancel. |
 | `paid_not_submitted` | CAC was paid; FastCAC is finishing it with CAC. No action. |
 | `submitted` | With a CAC officer. Checked every 30 minutes. |
 | `queried` | CAC asked for something (`query_reason`). FastCAC's team answers it for now. |
@@ -243,13 +248,16 @@ Also per year: `attempts`, `waiting_on`, `amount_charged`, `transaction_id`, `re
 | `cac_busy` | not charged | retry |
 | `cac_unavailable` (CAC's portal down about 30 minutes) | refunded | retry |
 | `payment_unavailable`, `payment_failed` (before money left) | refunded | retry |
-| `year_not_due` (filed elsewhere meanwhile) | not charged | nothing; not retryable |
+| `year_not_due` (filed elsewhere meanwhile) | not charged | nothing for that year; not retryable (years waiting behind it can still be retried) |
 
 - `POST /v1/annual-returns/filings/{id}/retries` `{years?, max_amount?, figures?}` files the
-  `retryable: true` years again on the same filing (default: all of them). Each is a new attempt, charged
-  afresh at the live price; with `stop`, the `waiting` years follow in order. `max_amount: null` removes the cap; `figures` replaces a year's figures (and,
+  `retryable: true` years again on the same filing, and the `waiting` years. Default: every retryable and
+  waiting year, including years waiting behind a year that can't be retried (such as `year_not_due`).
+  `years` may name retryable or waiting years; years waiting on a named year go with it, after it. Each is a
+  new attempt, charged afresh at the live price. `max_amount: null` removes the cap; `figures` replaces a year's figures (and,
   when sent, its documents). `202`; `409 filing_in_progress` while it's still processing;
-  `422 nothing_to_retry` / `year_not_retryable` (`details.retryable_years`).
+  `422 nothing_to_retry` / `year_not_retryable` (`details.retryable_years`). Unknown filing, or a year not
+  in the filing on the acknowledgement route: `404 resource_missing`.
 - `POST /v1/annual-returns/filings/{id}/cancellations` (no body) cancels every year CAC isn't being paid
   for yet (`queued` and `waiting` included) and refunds any charge for them; years being paid carry on. `409 nothing_to_cancel`.
 - `GET /v1/annual-returns/filings/{id}/years/{year}/acknowledgement` returns CAC's acknowledgement letter
