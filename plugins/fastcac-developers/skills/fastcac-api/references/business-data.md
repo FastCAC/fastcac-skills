@@ -253,7 +253,9 @@ Also per year: `attempts`, `waiting_on`, `amount_charged`, `transaction_id`, `re
 - `POST /v1/annual-returns/filings/{id}/retries` `{years?, max_amount?, figures?}` files the
   `retryable: true` years again on the same filing, and the `waiting` years. Default: every retryable and
   waiting year, including years waiting behind a year that can't be retried (such as `year_not_due`).
-  `years` may name retryable or waiting years; years waiting on a named year go with it, after it. Each is a
+  `years` may name retryable or waiting years; years waiting on a named year go with it, after it. A
+  waiting year whose failed year can be retried must be sent with it, else `422 year_not_retryable` with
+  `details.waiting_on`. Each is a
   new attempt, charged afresh at the live price. `max_amount: null` removes the cap; `figures` replaces a year's figures (and,
   when sent, its documents). `202`; `409 filing_in_progress` while it's still processing;
   `422 nothing_to_retry` / `year_not_retryable` (`details.retryable_years`). Unknown filing, or a year not
