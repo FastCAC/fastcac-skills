@@ -195,7 +195,8 @@ lowest fee. Prices are subject to change: filing reads CAC's amount again and ch
 - `on_failure` (optional): `stop` (default) means the years after a failed year don't start and aren't
   charged; they show `status: waiting` with `waiting_on: <failed year>`, and a retry files the failed year
   then carries on with them in order. `continue` means the other years go ahead and the failed year is
-  retried on its own.
+  retried on its own (but `insufficient_balance` and `cac_busy` fail the later years too). While years wait,
+  the filing's `status` is `failed` or `partly_failed`.
 - Answers `202` with an `annual_return_filing` (`arf_…`) in `processing`, each year `queued`. Years are
   filed in the background, a few minutes each.
 - Money: the wallet must cover the expected prices at POST (`402 insufficient_balance` with
@@ -205,7 +206,7 @@ lowest fee. Prices are subject to change: filing reads CAC's amount again and ch
   `annual_returns_filing_refund`). After CAC is paid there's no refund, even on a query or rejection.
   The filing's `amount_charged` is charges less refunds, retries included.
 - POST errors (none charged): `400 parameter_invalid` (`param` such as `figures.2024.agm_date`),
-  `404 cac_record_missing`, `409 filing_in_progress` (a year is already in a filing still being filed; other years of the business queue instead;
+  `404 cac_record_missing`, `409 filing_in_progress` (a year is already in a filing still being filed or waiting in one; other years of the business queue instead;
   `details.filing_id` when it's yours), `422 year_not_due` (`details.years_due`), `422 type_unsupported`
   (business names and trustees, coming), `503 filing_unavailable` (live filing not open yet; test keys
   work), `503 annual_returns_unavailable`.
