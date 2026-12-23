@@ -1,6 +1,6 @@
 ---
 name: fastcac-api
-description: Build on the FastCAC API (api.fastcac.com/v1) for Nigerian businesses. Use for any FastCAC integration - registering a business name with CAC (name checks, NIN lookups, documents, submit, verification_failed and CAC queries, resubmitting, certificates), KYB and onboarding checks (searching CAC's register by name or RC/BN number, business lookups with officers, verifying an applicant's business, monitoring for status changes, annual returns years due, NIMC NIN lookups, and which calls are free, charged or refunded), and the basics every call needs - fc_test_/fc_live_ keys, test mode and simulate, errors, idempotency keys, rate limits, pagination, the prepaid wallet, webhooks and signature verification, going live.
+description: Build on the FastCAC API (api.fastcac.com/v1) for Nigerian businesses. Use for any FastCAC integration - registering a business name with CAC (name checks, NIN lookups, documents, submit, verification_failed and CAC queries, resubmitting, certificates), annual returns (years due with prices, filing a company's annual returns for those years, retries, cancellations, the acknowledgement letter), KYB and onboarding checks (searching CAC's register by name or RC/BN number, business lookups with officers, verifying an applicant's business, monitoring for status changes, NIMC NIN lookups, and which calls are free, charged or refunded), and the basics every call needs - fc_test_/fc_live_ keys, test mode and simulate, errors, idempotency keys, rate limits, pagination, the prepaid wallet, webhooks and signature verification, going live.
 metadata:
   author: FastCAC
   api-version: "2026-11-01"
@@ -9,14 +9,16 @@ metadata:
 # The FastCAC API
 
 FastCAC is a REST API for Nigerian businesses: register a Business Name with the Corporate Affairs
-Commission (CAC), and search, look up, verify and monitor businesses on CAC's register.
+Commission (CAC), search, look up, verify and monitor businesses on CAC's register, and check and
+file a business's Annual Returns.
 
 This file covers what every call needs. Read the reference for the job before writing its code:
 
 | Job | Calls | Read |
 |---|---|---|
 | Register a business name: name check, NIN lookup, create, documents, submit, CAC queries, certificate, testing every outcome | `/v1/businesses/names/availability`, `/v1/identities/nin_lookups`, `/v1/businesses/registrations…` | [Registering a business name](references/registrations.md) |
-| Search CAC's register, look up a business with its officers, verify an applicant's business, monitor a business, annual returns due, look up a NIN | `/v1/businesses/search`, `/lookups`, `/verifications`, `/monitors`, `/annual-returns`, `/v1/identities/nin_lookups` | [Business data](references/business-data.md) |
+| Search CAC's register, look up a business with its officers, verify an applicant's business, monitor a business, look up a NIN | `/v1/businesses/search`, `/lookups`, `/verifications`, `/monitors`, `/v1/identities/nin_lookups` | [Business data](references/business-data.md) |
+| Annual returns: years due and prices, file them for a company, follow, retry or cancel a filing, the acknowledgement letter | `/v1/annual-returns`, `/v1/annual-returns/prices`, `/v1/annual-returns/filings…` | [Business data](references/business-data.md) |
 
 - Base URL: `https://api.fastcac.com/v1`. JSON in and out (document uploads are multipart).
 - Docs: https://docs.fastcac.com (page index: https://docs.fastcac.com/llms.txt). Dashboard: https://developers.fastcac.com.
@@ -93,15 +95,16 @@ It only applies to `POST`.
 Responses carry `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (Unix seconds).
 Over the limit: `429 rate_limited` with `Retry-After`; wait that long. Per-organization minute
 limits: live name checks, NIN lookups, business lookups, verifications and new monitors are 60 a
-minute each; searching CAC's register is 30 a minute live, 10 test (live lookups, verifications and
-new monitors count towards it).
+minute each; annual returns checks that go to CAC are 30 a minute; searching CAC's register is 30 a
+minute live, 10 test (live lookups, verifications, new monitors and bare-digit annual returns checks
+count towards it).
 
 ## Pagination
 
-Registration, monitor and balance-transaction lists return
+Registration, monitor, annual returns filing and balance-transaction lists return
 `{"object": "list", "data": [...], "has_more": bool}`, newest first. Use `limit` (1-100, default 20)
 and `starting_after` (the last `id` of the previous page). Registrations also filter by `status` and
-`external_id`; monitors by `external_id`.
+`external_id`; monitors by `external_id`; annual returns filings by `status`, `number` and `external_id`.
 
 Webhook lists are different: `GET /v1/webhooks/endpoints`, `/webhooks/events` and
 `/webhooks/endpoints/{id}/attempts` return a bare JSON array, and the last two take `limit` only
@@ -115,8 +118,8 @@ changes come as a new dated version in https://docs.fastcac.com/changelog.
 
 ## The wallet
 
-Every charge (registration submit, name check, NIN lookup, business lookup, verification with
-officers, monitor) comes from a prepaid wallet. Test and live keys each have their own.
+Every charge (registration submit, name check, NIN lookup, search, business lookup, verification,
+monitor, annual returns check, each year of an annual returns filing) comes from a prepaid wallet. Test and live keys each have their own.
 
 - `GET /v1/balance` → `available` (spendable), `held`, `currency` (`NGN`), `low_balance_threshold`,
   `funding_account` (`account_number`, `bank_name`, `account_name`; `null` until active, fake in test).
@@ -134,7 +137,8 @@ officers, monitor) comes from a prepaid wallet. Test and live keys each have the
 - `GET /v1/balance/transactions` lists every change (`wallet_transaction`, signed `amount`,
   `balance_after`, `type` such as `deposit`, `registration_charge`, `name_check_charge`,
   `nin_lookup_refund`, `business_search_charge`, `cac_lookup_charge`, `business_verification_charge`,
-  `business_monitor_charge`, `adjustment`, `test_credit`).
+  `business_monitor_charge`, `annual_returns_charge`, `annual_returns_filing_charge`,
+  `annual_returns_filing_refund`, `adjustment`, `test_credit`).
   On deposits, `gross_amount` is what was sent, `fee` the deposit fee, and `amount` what was credited;
   both are `null` on other types. `balance.funded` carries the same three.
 - Test wallet: starts with ₦1,000,000 of test money; add more with
